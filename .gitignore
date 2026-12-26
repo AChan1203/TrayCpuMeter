@@ -1,0 +1,24 @@
+# 构建产物（由 build.cmd 生成）
+build/
+*.exe
+*.pdb
+
+# 运行时数据与本地缓存（程序写到 %LOCALAPPDATA%\CpuTrayMeter）
+*.log
+*.csv
+*.ini
+*.bak
+*.tmp
+
+# 第三方库随附的许可证必须入库
+!lib/LibreHardwareMonitorLib.LICENSE.txt
+
+# 开发/调试草稿与截图（本地生成，不入库）
+preview/
+tools/drawcontent_new.txt
+tools/*.ps1
+tools/*.exe
+tools/*.log
+tools/*.txt
+tools/*.csv
+tools/*.ini
