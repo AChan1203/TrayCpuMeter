@@ -501,7 +501,7 @@ namespace TrayCpuMeter
         private DateTime lastEnergySampleUtc;
         private bool energyBaseline;
         private DateTime lastEnergySaveUtc;
-        private double previewTodayKwh = double.NaN;
+        private double previewAllTimeKwh = double.NaN;
         private DateTime lastTrafficSaveUtc;
         private double netRxSmooth = double.NaN;
         private double netTxSmooth = double.NaN;
@@ -1039,17 +1039,17 @@ namespace TrayCpuMeter
             return networkSampler.InterfaceName ?? "";
         }
 
-        private double TodayKwhValue()
+        // 任务栏读数显示“有史以来”的累计用电（全部历史记录），而不是当天用量。
+        private double AllTimeKwhValue()
         {
-            if (!double.IsNaN(previewTodayKwh)) return previewTodayKwh;
+            if (!double.IsNaN(previewAllTimeKwh)) return previewAllTimeKwh;
             if (energyStore == null) return double.NaN;
-            DateTime today = DateTime.Today;
-            return energyStore.TotalWh(today, today.AddDays(1)) / 1000.0;
+            return energyStore.TotalWh(DateTime.MinValue, DateTime.MaxValue) / 1000.0;
         }
 
-        private string TodayKwhText()
+        private string AllTimeKwhText()
         {
-            double value = TodayKwhValue();
+            double value = AllTimeKwhValue();
             if (double.IsNaN(value)) return "--";
             if (value < 0) value = 0;
             if (value < 100.0) return value.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
@@ -1134,7 +1134,7 @@ namespace TrayCpuMeter
         private string BuildTextKey()
         {
             return TemperatureText() + "/" + UsageText() + "/" + MemoryText() + "/" + MemoryPercentText() +
-                   "/" + PowerText() + "/" + TodayKwhText() + "/" + NetRxRateText() + "/" + NetTxRateText() +
+                   "/" + PowerText() + "/" + AllTimeKwhText() + "/" + NetRxRateText() + "/" + NetTxRateText() +
                    "/" + TodayTrafficText() + "/" + WeatherKey() + "/" + (darkTheme ? "d" : "l") +
                    "/" + settings.Signature();
         }
@@ -1196,7 +1196,7 @@ namespace TrayCpuMeter
         {
             public float TempDigits, TempUnit, UsageDigits, UsageUnit;
             public float MemoryDigits, MemoryUnit, MemoryPctDigits, MemoryPctUnit;
-            public float PowerDigits, PowerUnit, EnergyDigits, EnergyUnit;
+            public float PowerDigits, PowerUnit, EnergyLabel, EnergyDigits, EnergyUnit;
             public float WeatherPlace, WeatherTempDigits, WeatherTempUnit, WeatherCond;
             public float ArrowDownW, ArrowUpW, NetRxSlot, NetTxSlot, TodayLabelW, TrafficDigits;
         }
@@ -1222,7 +1222,8 @@ namespace TrayCpuMeter
             s.MemoryPctUnit = MeasureText(g, "%");
             s.PowerDigits = Math.Max(MeasureText(g, PowerText()), MeasureText(g, "888"));
             s.PowerUnit = MeasureText(g, "W");
-            s.EnergyDigits = Math.Max(MeasureText(g, TodayKwhText()), MeasureText(g, "0.000"));
+            s.EnergyLabel = MeasureText(g, "累计");
+            s.EnergyDigits = Math.Max(MeasureText(g, AllTimeKwhText()), MeasureText(g, "0.000"));
             s.EnergyUnit = MeasureText(g, "度");
 
             // 天气段按当前文字宽度排版（天气每 10 分钟才变一次，不需要逐帧防抖预留）。
@@ -1257,7 +1258,7 @@ namespace TrayCpuMeter
                 case MeterComponent.Power:
                     return s.PowerDigits + s.PowerUnit;
                 case MeterComponent.Energy:
-                    return s.EnergyDigits + s.EnergyUnit;
+                    return s.EnergyLabel + unitGap + s.EnergyDigits + s.EnergyUnit;
                 case MeterComponent.NetSpeed:
                     return s.ArrowDownW + ArrowGap() + s.NetRxSlot + divGap +
                            s.ArrowUpW + ArrowGap() + s.NetTxSlot;
@@ -1311,7 +1312,7 @@ namespace TrayCpuMeter
             cpuPowerW = 48;
             gpuPowerW = 30;
             totalPowerW = 78;
-            previewTodayKwh = 0.428;
+            previewAllTimeKwh = 12.345;
             WeatherReading sampleWeather = new WeatherReading();
             sampleWeather.Place = "孝感";
             sampleWeather.TemperatureC = -2;
@@ -1376,8 +1377,8 @@ namespace TrayCpuMeter
                                   WeatherTempDigitsText() + "°C " + WeatherConditionText() + " | " +
                                   TemperatureText() + "°C " + UsageText() + "% / " + MemoryText() + "G " +
                                   MemoryPercentText() + "% / " + PowerText() + "W (" +
-                                  cpuPowerW.ToString("0") + "+" + gpuPowerW.ToString("0") + ") / 今日 " +
-                                  TodayKwhText() + "度 / ↓" + NetRxRateText() + " ↑" + NetTxRateText() +
+                                  cpuPowerW.ToString("0") + "+" + gpuPowerW.ToString("0") + ") / 累计 " +
+                                  AllTimeKwhText() + "度 / ↓" + NetRxRateText() + " ↑" + NetTxRateText() +
                                   " / 今日流量 " + TodayTrafficText();
                 if (snapshot != lastLoggedText)
                 {
@@ -1493,8 +1494,10 @@ namespace TrayCpuMeter
                     }
                     case MeterComponent.Energy:
                     {
-                        float energyWidth = MeasureText(g, TodayKwhText());
-                        DrawSegment(g, TodayKwhText(), neutralBrush, cursor + (s.EnergyDigits - energyWidth), centerY);
+                        DrawSegment(g, "累计", placeBrush, cursor, centerY);
+                        cursor += s.EnergyLabel + unitGap;
+                        float energyWidth = MeasureText(g, AllTimeKwhText());
+                        DrawSegment(g, AllTimeKwhText(), neutralBrush, cursor + (s.EnergyDigits - energyWidth), centerY);
                         cursor += s.EnergyDigits;
                         DrawSegment(g, "度", unitBrush, cursor, centerY);
                         cursor += s.EnergyUnit;
@@ -1669,7 +1672,7 @@ namespace TrayCpuMeter
             {
                 headerItem.Text = "CPU " + TemperatureText() + "°C   占用 " + UsageText() + "%\n内存 " +
                                   MemoryText() + "G " + MemoryPercentText() + "%   " + PowerDetailText() +
-                                  "\n今日估算用电 " + TodayKwhText() + " 度（CPU封装+独显）" +
+                                  "\n累计估算用电（有史以来） " + AllTimeKwhText() + " 度（CPU封装+独显）" +
                                   "\n网速 ↓" + NetRxRateText() + "  ↑" + NetTxRateText() +
                                   "   今日流量 " + TodayTrafficText() +
                                   (NetworkAdapterName().Length > 0 ? "（" + NetworkAdapterName() + "）" : "");

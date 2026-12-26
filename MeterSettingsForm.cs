@@ -67,7 +67,7 @@ namespace TrayCpuMeter
             cpuBox = MakeCheck(compBox, "CPU 温度与占用", 50);
             memoryBox = MakeCheck(compBox, "内存用量与百分比", 76);
             powerBox = MakeCheck(compBox, "实时功耗（CPU 封装 + 独显）", 102);
-            energyBox = MakeCheck(compBox, "今日累计用电", 128);
+            energyBox = MakeCheck(compBox, "累计用电（有史以来）", 128);
             netBox = MakeCheck(compBox, "实时网速（↓下载 ↑上传）", 154);
             trafficBox = MakeCheck(compBox, "今日累计流量", 180);
 
