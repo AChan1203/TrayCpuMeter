@@ -121,6 +121,8 @@ namespace TrayCpuMeter
                     DateTime hour;
                     if (!DateTime.TryParseExact(parts[0], "yyyy-MM-dd HH", CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out hour)) continue;
+                    // 过滤明显不合理的日期（损坏/伪造的记录），避免“全部”视图按几十年甚至上千年展开。
+                    if (hour.Year < 2000 || hour.Year > 2100) continue;
                     double rx, tx, seconds;
                     if (!TryParseFinite(parts[1], out rx)) continue;
                     if (!TryParseFinite(parts[2], out tx)) continue;
@@ -202,6 +204,26 @@ namespace TrayCpuMeter
             return sum;
         }
 
+        // 一次加锁同时取回下载/上传总量，保证两者来自同一快照。
+        public void GetTotals(DateTime start, DateTime endExclusive, out double rxBytes, out double txBytes)
+        {
+            double rx = 0;
+            double tx = 0;
+            lock (sync)
+            {
+                foreach (KeyValuePair<DateTime, TrafficBucket> pair in buckets)
+                {
+                    if (pair.Key >= start && pair.Key < endExclusive)
+                    {
+                        rx += pair.Value.RxBytes;
+                        tx += pair.Value.TxBytes;
+                    }
+                }
+            }
+            rxBytes = rx;
+            txBytes = tx;
+        }
+
         public bool TryGetHour(DateTime hourStart, out double rxBytes, out double txBytes, out double seconds)
         {
             DateTime key = NormalizeHour(hourStart);
@@ -246,6 +268,32 @@ namespace TrayCpuMeter
                 }
             }
             return days.Count;
+        }
+
+        // 全部记录的日期范围（按天）：最早有数据的一天 ~ 最后有数据的一天 + 1 天（不含）。
+        public bool TryGetDataRange(out DateTime firstDay, out DateTime lastDayExclusive)
+        {
+            DateTime earliest = DateTime.MaxValue;
+            DateTime latest = DateTime.MinValue;
+            lock (sync)
+            {
+                foreach (KeyValuePair<DateTime, TrafficBucket> pair in buckets)
+                {
+                    TrafficBucket bucket = pair.Value;
+                    if (bucket.RxBytes <= 0 && bucket.TxBytes <= 0 && bucket.Seconds <= 0) continue;
+                    if (pair.Key < earliest) earliest = pair.Key;
+                    if (pair.Key > latest) latest = pair.Key;
+                }
+            }
+            if (latest < earliest)
+            {
+                firstDay = DateTime.MinValue;
+                lastDayExclusive = DateTime.MinValue;
+                return false;
+            }
+            firstDay = earliest.Date;
+            lastDayExclusive = latest.Date.AddDays(1);
+            return true;
         }
 
         public bool Save()

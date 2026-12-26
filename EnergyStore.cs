@@ -10,6 +10,7 @@ namespace TrayCpuMeter
 {
     public enum EnergyPeriodKind
     {
+        All = -1,
         Day = 0,
         Week = 1,
         Month = 2,
@@ -32,6 +33,10 @@ namespace TrayCpuMeter
             DateTime day = anchor.Date;
             switch (kind)
             {
+                case EnergyPeriodKind.All:
+                    start = DateTime.MinValue;
+                    endExclusive = DateTime.MaxValue;
+                    break;
                 case EnergyPeriodKind.Day:
                     start = day;
                     endExclusive = day.AddDays(1);
@@ -59,6 +64,7 @@ namespace TrayCpuMeter
 
         public static DateTime Move(EnergyPeriodKind kind, DateTime anchor, int direction)
         {
+            if (kind == EnergyPeriodKind.All) return anchor;
             DateTime start, end;
             GetRange(kind, anchor, out start, out end);
             switch (kind)
@@ -84,6 +90,7 @@ namespace TrayCpuMeter
 
         public static string Title(EnergyPeriodKind kind, DateTime anchor)
         {
+            if (kind == EnergyPeriodKind.All) return "有史以来（全部记录）";
             DateTime start, end;
             GetRange(kind, anchor, out start, out end);
             switch (kind)
@@ -156,6 +163,8 @@ namespace TrayCpuMeter
                     DateTime hour;
                     if (!DateTime.TryParseExact(parts[0], "yyyy-MM-dd HH", CultureInfo.InvariantCulture,
                         DateTimeStyles.None, out hour)) continue;
+                    // 过滤明显不合理的日期（损坏/伪造的记录），避免“全部”视图按几十年甚至上千年展开。
+                    if (hour.Year < 2000 || hour.Year > 2100) continue;
                     double wh, seconds;
                     if (!double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out wh)) continue;
                     if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)) continue;
@@ -257,6 +266,31 @@ namespace TrayCpuMeter
                 }
             }
             return days.Count;
+        }
+
+        // 全部记录的日期范围（按天）：最早有数据的一天 ~ 最后有数据的一天 + 1 天（不含）。
+        public bool TryGetDataRange(out DateTime firstDay, out DateTime lastDayExclusive)
+        {
+            DateTime earliest = DateTime.MaxValue;
+            DateTime latest = DateTime.MinValue;
+            lock (sync)
+            {
+                foreach (KeyValuePair<DateTime, EnergyBucket> pair in buckets)
+                {
+                    if (pair.Value.Wh <= 0 && pair.Value.Seconds <= 0) continue;
+                    if (pair.Key < earliest) earliest = pair.Key;
+                    if (pair.Key > latest) latest = pair.Key;
+                }
+            }
+            if (latest < earliest)
+            {
+                firstDay = DateTime.MinValue;
+                lastDayExclusive = DateTime.MinValue;
+                return false;
+            }
+            firstDay = earliest.Date;
+            lastDayExclusive = latest.Date.AddDays(1);
+            return true;
         }
 
         public List<EnergyBucket> Snapshot()

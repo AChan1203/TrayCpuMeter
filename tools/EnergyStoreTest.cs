@@ -90,6 +90,34 @@ internal static class EnergyStoreTest
         EnergyStore tolerant = new EnergyStore(path);
         Check(Near(tolerant.TotalWh(new DateTime(2026, 1, 1), new DateTime(2027, 1, 1)), 430),
             "malformed csv lines ignored");
+
+        // “全部（有史以来）”范围：标题、不翻页、无界区间、数据起止日与总累计
+        Check(EnergyPeriod.Title(EnergyPeriodKind.All, new DateTime(2026, 12, 26)) == "有史以来（全部记录）",
+            "all-time title");
+        Check(EnergyPeriod.Move(EnergyPeriodKind.All, new DateTime(2026, 12, 26), 1) ==
+              EnergyPeriod.Move(EnergyPeriodKind.All, new DateTime(2026, 12, 26), -1),
+            "all-time period does not navigate");
+        DateTime allStart, allEnd;
+        EnergyPeriod.GetRange(EnergyPeriodKind.All, new DateTime(2026, 12, 26), out allStart, out allEnd);
+        Check(allStart == DateTime.MinValue && allEnd == DateTime.MaxValue, "all-time range is unbounded");
+        DateTime firstDay, lastDayExclusive;
+        Check(tolerant.TryGetDataRange(out firstDay, out lastDayExclusive) &&
+              firstDay == new DateTime(2026, 12, 21) && lastDayExclusive == new DateTime(2026, 12, 29),
+            "all-time data range bounds");
+        Check(Near(tolerant.TotalWh(DateTime.MinValue, DateTime.MaxValue), 430), "all-time total");
+        Check(tolerant.CountDaysWithData(DateTime.MinValue, DateTime.MaxValue) == 5, "all-time recorded days");
+
+        // 异常年份被过滤，避免“全部”视图按上千年展开
+        File.AppendAllText(path, "0001-01-01 00,999,3600\n9999-12-31 23,999,3600\n");
+        EnergyStore filtered = new EnergyStore(path);
+        Check(Near(filtered.TotalWh(DateTime.MinValue, DateTime.MaxValue), 430), "implausible years ignored");
+
+        // 空库：全部视图没有数据范围，总计为 0
+        if (File.Exists(path + ".empty")) File.Delete(path + ".empty");
+        EnergyStore emptyStore = new EnergyStore(path + ".empty");
+        DateTime dummyFirst, dummyLast;
+        Check(!emptyStore.TryGetDataRange(out dummyFirst, out dummyLast) &&
+              Near(emptyStore.TotalWh(DateTime.MinValue, DateTime.MaxValue), 0), "empty store has no data range");
     }
 
     private static void GenerateSample(string path)

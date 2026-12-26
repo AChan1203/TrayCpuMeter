@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using TrayCpuMeter;
 
@@ -87,6 +87,32 @@ internal static class TrafficStoreTest
         Check(NetFormat.FormatRate(1024 * 156, true) == "156K/s" && NetFormat.FormatRate(1024 * 1024 * 2.45, true) == "2.45M/s" &&
               NetFormat.FormatRate(1024 * 156, false) == "156KB/s" && NetFormat.FormatRate(-1, true) == "--",
             "rate formatting");
+
+        // “全部（有史以来）”范围：数据起止日、收发同一快照的累计总量
+        DateTime firstDay, lastDayExclusive;
+        Check(tolerant.TryGetDataRange(out firstDay, out lastDayExclusive) &&
+              firstDay == new DateTime(2026, 12, 21) && lastDayExclusive == new DateTime(2026, 12, 29),
+            "all-time data range bounds");
+        double allRx, allTx;
+        tolerant.GetTotals(DateTime.MinValue, DateTime.MaxValue, out allRx, out allTx);
+        Check(Near(allRx, 3800) && Near(allTx, 380) && Near(tolerant.TotalBytes(DateTime.MinValue, DateTime.MaxValue), 4180),
+            "all-time rx/tx totals");
+        Check(tolerant.CountDaysWithData(DateTime.MinValue, DateTime.MaxValue) == 5, "all-time recorded days");
+        Check(Near(tolerant.SecondsInRange(DateTime.MinValue, DateTime.MaxValue), 15010), "all-time recorded seconds");
+
+        // 异常年份被过滤，避免“全部”视图按上千年展开
+        File.AppendAllText(path, "0001-01-01 00,999,999,3600\n9999-12-31 23,999,999,3600\n");
+        TrafficStore filtered = new TrafficStore(path);
+        Check(Near(filtered.TotalBytes(DateTime.MinValue, DateTime.MaxValue), 4180), "implausible years ignored");
+
+        // 空库：全部视图没有数据范围，总计为 0
+        if (File.Exists(path + ".empty")) File.Delete(path + ".empty");
+        TrafficStore emptyStore = new TrafficStore(path + ".empty");
+        DateTime dummyFirst, dummyLast;
+        double emptyRx, emptyTx;
+        Check(!emptyStore.TryGetDataRange(out dummyFirst, out dummyLast), "empty store has no data range");
+        emptyStore.GetTotals(DateTime.MinValue, DateTime.MaxValue, out emptyRx, out emptyTx);
+        Check(Near(emptyRx, 0) && Near(emptyTx, 0), "empty store all-time totals are zero");
     }
 
     private static void GenerateSample(string path)

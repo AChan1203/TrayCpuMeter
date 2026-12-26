@@ -256,18 +256,26 @@ namespace TrayCpuMeter
 
     public sealed class TrafficForm : Form
     {
+        // “全部”视图下数据跨度超过该天数时改按月聚合，避免柱状图/明细表过长。
+        private const int AllDailyMaxDays = 92;
+
         private readonly TrafficStore store;
         private readonly List<Button> periodButtons = new List<Button>();
         private readonly ToolTip toolTip = new ToolTip();
         private EnergyPeriodKind kind = EnergyPeriodKind.Day;
         private DateTime anchor = DateTime.Today;
         private bool suppressDateEvent;
+        private Font periodBoldFont;
+        private Font periodRegularFont;
         private Button prevButton, nextButton, todayButton, refreshButton;
         private DateTimePicker datePicker;
         private Label titleLabel, footerLabel;
         private StatCard[] cards = new StatCard[3];
         private TrafficChart chart;
         private ListView listView;
+
+        // 当前查询范围（只读，供测试与外部检查）。
+        public EnergyPeriodKind CurrentPeriod { get { return kind; } }
 
         public TrafficForm(TrafficStore store)
         {
@@ -282,10 +290,24 @@ namespace TrayCpuMeter
             DoubleBuffered = true;
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
+            periodBoldFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold, GraphicsUnit.Point);
+            periodRegularFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
             BuildUi();
             UpdatePeriodButtons();
+            UpdateNavState();
             SyncDatePicker();
             RefreshData();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                if (periodBoldFont != null) periodBoldFont.Dispose();
+                if (periodRegularFont != null) periodRegularFont.Dispose();
+                toolTip.Dispose();
+            }
         }
 
         private void BuildUi()
@@ -311,6 +333,7 @@ namespace TrayCpuMeter
             bar.BackColor = BackColor;
             bar.Margin = new Padding(0);
             bar.Padding = new Padding(0, 0, 0, 0);
+            AddPeriodButton(bar, "全部", EnergyPeriodKind.All);
             AddPeriodButton(bar, "日", EnergyPeriodKind.Day);
             AddPeriodButton(bar, "周", EnergyPeriodKind.Week);
             AddPeriodButton(bar, "月", EnergyPeriodKind.Month);
@@ -444,6 +467,7 @@ namespace TrayCpuMeter
             {
                 kind = (EnergyPeriodKind)button.Tag;
                 UpdatePeriodButtons();
+                UpdateNavState();
                 RefreshData();
             };
             periodButtons.Add(button);
@@ -462,7 +486,7 @@ namespace TrayCpuMeter
             button.UseVisualStyleBackColor = false;
             button.BackColor = Color.White;
             button.ForeColor = Color.FromArgb(32, 32, 32);
-            button.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
+            button.Font = periodRegularFont;
             button.Padding = new Padding(0);
             button.TextAlign = ContentAlignment.MiddleCenter;
             button.Cursor = Cursors.Hand;
@@ -480,9 +504,26 @@ namespace TrayCpuMeter
                 bool selected = (EnergyPeriodKind)button.Tag == kind;
                 button.BackColor = selected ? Color.FromArgb(0, 103, 192) : Color.White;
                 button.ForeColor = selected ? Color.White : Color.FromArgb(32, 32, 32);
-                button.Font = new Font("Microsoft YaHei UI", 9f,
-                    selected ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+                button.Font = selected ? periodBoldFont : periodRegularFont;
             }
+        }
+
+        // “全部”视图不按日期筛选，翻页与日期选择器禁用。
+        private void UpdateNavState()
+        {
+            bool all = kind == EnergyPeriodKind.All;
+            SetNavButton(prevButton, !all);
+            SetNavButton(nextButton, !all);
+            SetNavButton(todayButton, !all);
+            if (datePicker != null) datePicker.Enabled = !all;
+        }
+
+        private static void SetNavButton(Button button, bool enabled)
+        {
+            if (button == null) return;
+            button.Enabled = enabled;
+            button.ForeColor = enabled ? Color.FromArgb(32, 32, 32) : Color.FromArgb(168, 168, 168);
+            button.Cursor = enabled ? Cursors.Hand : Cursors.Default;
         }
 
         private void SyncDatePicker()
@@ -504,6 +545,7 @@ namespace TrayCpuMeter
 
         private void Shift(int direction)
         {
+            if (kind == EnergyPeriodKind.All) return;
             anchor = EnergyPeriod.Move(kind, anchor, direction);
             if (anchor.Date > DateTime.Today) anchor = DateTime.Today;
             SyncDatePicker();
@@ -516,6 +558,7 @@ namespace TrayCpuMeter
             kind = period;
             anchor = date.Date;
             UpdatePeriodButtons();
+            UpdateNavState();
             SyncDatePicker();
             RefreshData();
         }
@@ -529,20 +572,57 @@ namespace TrayCpuMeter
             }
             DateTime today = DateTime.Today;
             if (anchor.Date > today) anchor = today;
+            bool all = kind == EnergyPeriodKind.All;
             DateTime start, endExclusive;
             EnergyPeriod.GetRange(kind, anchor, out start, out endExclusive);
-            titleLabel.Text = EnergyPeriod.Title(kind, anchor);
 
+            // “全部”视图覆盖库里所有记录：时间范围取实际数据起止日，没有数据时当天占位。
+            DateTime firstDay = start;
+            DateTime lastDayExclusive = endExclusive;
+            bool hasData = true;
+            if (all)
+            {
+                hasData = store.TryGetDataRange(out firstDay, out lastDayExclusive);
+                if (hasData)
+                {
+                    int span = (int)(lastDayExclusive - firstDay).TotalDays;
+                    titleLabel.Text = "有史以来（全部记录）  " + firstDay.ToString("yyyy-MM-dd") + " ~ " +
+                                      lastDayExclusive.AddDays(-1).ToString("yyyy-MM-dd") + "  共 " + span + " 天";
+                }
+                else
+                {
+                    firstDay = today;
+                    lastDayExclusive = today.AddDays(1);
+                    titleLabel.Text = "有史以来（全部记录）  暂无数据";
+                }
+            }
+            else
+            {
+                titleLabel.Text = EnergyPeriod.Title(kind, anchor);
+            }
+
+            DateTime scopeStart = all ? DateTime.MinValue : start;
+            DateTime scopeEnd = all ? DateTime.MaxValue : endExclusive;
             List<TrafficPoint> points = new List<TrafficPoint>();
-            double rxTotal = store.TotalRx(start, endExclusive);
-            double txTotal = store.TotalTx(start, endExclusive);
+            double rxTotal, txTotal;
+            store.GetTotals(scopeStart, scopeEnd, out rxTotal, out txTotal);
             double totalBytes = rxTotal + txTotal;
-            int totalDays = (int)(endExclusive - start).TotalDays;
-            int recordedDays = store.CountDaysWithData(start, endExclusive);
-            double recordedSeconds = store.SecondsInRange(start, endExclusive);
+            int totalDays = all ? (int)(lastDayExclusive - firstDay).TotalDays : (int)(endExclusive - start).TotalDays;
+            int recordedDays = store.CountDaysWithData(scopeStart, scopeEnd);
+            double recordedSeconds = store.SecondsInRange(scopeStart, scopeEnd);
 
-            cards[0].SetText("区间总流量", NetFormat.FormatBytes(totalBytes),
+            cards[0].SetText(all ? "有史以来总流量" : "区间总流量", NetFormat.FormatBytes(totalBytes),
                 "↓ " + NetFormat.FormatBytes(rxTotal) + "   ↑ " + NetFormat.FormatBytes(txTotal));
+
+            if (all && !hasData)
+            {
+                cards[1].SetText("日均流量（按有记录天数）", "--", "0 天有记录");
+                cards[2].SetText("峰值日", "--", "暂无流量记录");
+                chart.SetPoints(points);
+                FillTable(points, "日期");
+                UpdateFooter();
+                return;
+            }
 
             if (kind == EnergyPeriodKind.Day)
             {
@@ -573,8 +653,10 @@ namespace TrayCpuMeter
                 return;
             }
 
+            bool monthly = false;
             if (kind == EnergyPeriodKind.Year)
             {
+                monthly = true;
                 for (int m = 1; m <= 12; m++)
                 {
                     DateTime monthStart = new DateTime(start.Year, m, 1);
@@ -582,9 +664,53 @@ namespace TrayCpuMeter
                     point.Label = start.Year + "年" + m + "月";
                     point.FullLabel = point.Label;
                     point.AxisLabel = m + "月";
-                    point.RxBytes = store.TotalRx(monthStart, monthStart.AddMonths(1));
-                    point.TxBytes = store.TotalTx(monthStart, monthStart.AddMonths(1));
+                    double rx, tx;
+                    store.GetTotals(monthStart, monthStart.AddMonths(1), out rx, out tx);
+                    point.RxBytes = rx;
+                    point.TxBytes = tx;
                     points.Add(point);
+                }
+            }
+            else if (all)
+            {
+                // 有史以来：跨度不大时按天展示；跨度超过阈值改按月聚合，避免柱状图与明细表失控。
+                int spanDays = (int)(lastDayExclusive - firstDay).TotalDays;
+                if (spanDays <= AllDailyMaxDays)
+                {
+                    for (DateTime day = firstDay; day < lastDayExclusive; day = day.AddDays(1))
+                    {
+                        TrafficPoint point = new TrafficPoint();
+                        point.Label = day.ToString("yyyy-MM-dd") + " " + EnergyPeriod.WeekdayZh(day);
+                        point.FullLabel = point.Label;
+                        point.AxisLabel = AllDailyAxisLabel(day, spanDays);
+                        double rx, tx;
+                        store.GetTotals(day, day.AddDays(1), out rx, out tx);
+                        point.RxBytes = rx;
+                        point.TxBytes = tx;
+                        points.Add(point);
+                    }
+                }
+                else
+                {
+                    monthly = true;
+                    DateTime lastDay = lastDayExclusive.AddDays(-1);
+                    DateTime firstMonth = new DateTime(firstDay.Year, firstDay.Month, 1);
+                    DateTime lastMonth = new DateTime(lastDay.Year, lastDay.Month, 1);
+                    int monthCount = (lastMonth.Year - firstMonth.Year) * 12 + (lastMonth.Month - firstMonth.Month) + 1;
+                    for (int i = 0; i < monthCount; i++)
+                    {
+                        DateTime monthStart = firstMonth.AddMonths(i);
+                        TrafficPoint point = new TrafficPoint();
+                        point.Label = monthStart.ToString("yyyy年M月");
+                        point.FullLabel = point.Label;
+                        point.AxisLabel = (monthCount <= 12 || i == 0 || monthStart.Month == 1)
+                            ? monthStart.ToString(monthCount <= 12 ? "M月" : "yy年M月") : "";
+                        double rx, tx;
+                        store.GetTotals(monthStart, monthStart.AddMonths(1), out rx, out tx);
+                        point.RxBytes = rx;
+                        point.TxBytes = tx;
+                        points.Add(point);
+                    }
                 }
             }
             else
@@ -602,8 +728,10 @@ namespace TrayCpuMeter
                         point.AxisLabel = (day.Day == 1 || day.Day % 5 == 0) ? day.Day + "日" : "";
                     else
                         point.AxisLabel = (day.Day == 1) ? day.Month + "月" : "";
-                    point.RxBytes = store.TotalRx(day, day.AddDays(1));
-                    point.TxBytes = store.TotalTx(day, day.AddDays(1));
+                    double rx, tx;
+                    store.GetTotals(day, day.AddDays(1), out rx, out tx);
+                    point.RxBytes = rx;
+                    point.TxBytes = tx;
                     points.Add(point);
                 }
             }
@@ -611,14 +739,21 @@ namespace TrayCpuMeter
             double averageDayBytes = recordedDays > 0 ? totalBytes / recordedDays : 0;
             cards[1].SetText("日均流量（按有记录天数）",
                 recordedDays > 0 ? NetFormat.FormatBytes(averageDayBytes) : "--",
-                recordedDays + " / " + totalDays + " 天有记录");
+                all ? recordedDays + " 天有记录" : recordedDays + " / " + totalDays + " 天有记录");
             int peak = FindPeak(points);
-            cards[2].SetText(kind == EnergyPeriodKind.Year ? "峰值月份" : "峰值日",
+            cards[2].SetText(monthly ? "峰值月份" : "峰值日",
                 peak >= 0 ? NetFormat.FormatBytes(points[peak].TotalBytes) : "--",
                 peak >= 0 ? points[peak].FullLabel : "暂无流量记录");
             chart.SetPoints(points);
-            FillTable(points, kind == EnergyPeriodKind.Year ? "月份" : "日期");
+            FillTable(points, monthly ? "月份" : "日期");
             UpdateFooter();
+        }
+
+        private static string AllDailyAxisLabel(DateTime day, int spanDays)
+        {
+            if (spanDays <= 7) return day.ToString("M/d");
+            if (spanDays <= 31) return (day.Day == 1 || day.Day % 5 == 0) ? day.Day + "日" : "";
+            return (day.Day == 1) ? day.Month + "月" : "";
         }
 
         private static int FindPeak(List<TrafficPoint> points)
